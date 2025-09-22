@@ -1,0 +1,1804 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PDF Search Tool</title>
+    <link
+      rel="stylesheet"
+      href="{{ url_for('static', filename='styles.css') }}"
+    />
+    <script>
+      const API_PREFIX = "{{ api_prefix }}";
+    </script>
+    <script src="https://documentcloud.adobe.com/view-sdk/main.js"></script>
+    <script src="{{ url_for('static', filename='ViewSDKClient.js') }}"></script>
+  </head>
+  <body>
+    <div class="container">
+      <h1>PDF Search Tool</h1>
+      <div id="statusInfo" class="status-info">
+        <div class="loading">Loading status...</div>
+      </div>
+
+      <!-- Document Management Section -->
+      <div class="document-management-section">
+        <h2>Document Management</h2>
+
+        <!-- File Upload/Configuration Panel -->
+        <div class="upload-panel">
+          <div class="config-section">
+            <h3>Processing Configuration</h3>
+            <div class="config-inputs">
+              <div class="config-row">
+                <div class="config-item">
+                  <label for="chunkSize">Chunk Size:</label>
+                  <input
+                    type="number"
+                    id="chunkSize"
+                    min="100"
+                    max="10000"
+                    value="200"
+                  />
+                </div>
+                <div class="config-item">
+                  <label for="chunkOverlap">Chunk Overlap:</label>
+                  <input
+                    type="number"
+                    id="chunkOverlap"
+                    min="0"
+                    max="500"
+                    value="50"
+                  />
+                </div>
+                <div class="config-item">
+                  <label for="tableFormat">Table Format:</label>
+                  <select id="tableFormat">
+                    <option value="markdown">Markdown</option>
+                    <option value="html" selected>HTML</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Section -->
+          <div class="upload-section">
+            <h3>Upload New PDFs</h3>
+            <div class="upload-area">
+              <input
+                type="file"
+                id="fileInput"
+                multiple
+                accept=".pdf"
+                style="display: none"
+              />
+              <div
+                class="drop-zone"
+                onclick="document.getElementById('fileInput').click()"
+              >
+                <div class="drop-zone-content">
+                  <p>Click to select PDF files or drag and drop here</p>
+                  <p class="file-info">Multiple files supported</p>
+                </div>
+              </div>
+              <div class="selected-files" id="selectedFiles"></div>
+              <button
+                type="button"
+                class="btn-primary"
+                id="uploadBtn"
+                onclick="uploadFiles()"
+                disabled
+              >
+                Upload & Process PDFs
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Existing Files Management -->
+        <div class="files-management">
+          <div class="files-header">
+            <h3>Uploaded Files</h3>
+            <div class="files-actions">
+              <button type="button" class="btn-danger" onclick="refreshIndex()">
+                Clear All & Reset
+              </button>
+              <button
+                type="button"
+                class="btn-secondary"
+                onclick="loadUploadedFiles()"
+              >
+                Refresh List
+              </button>
+              <button
+                type="button"
+                class="btn-warning"
+                onclick="rebuildFromExisting()"
+                id="rebuildBtn"
+                disabled
+              >
+                Rebuild Index
+              </button>
+            </div>
+          </div>
+
+          <div class="files-list" id="uploadedFilesList">
+            <!-- Files will be loaded here -->
+          </div>
+        </div>
+      </div>
+
+      <h2>Search Documents</h2>
+      <form id="queryForm">
+        <div class="form-group">
+          <label for="query">Your Question:</label>
+          <textarea
+            id="query"
+            name="query"
+            rows="4"
+            placeholder="What information are you looking for? Be as specific as possible..."
+            required
+          ></textarea>
+        </div>
+
+        <div class="two-column">
+          <div class="form-group">
+            <label for="search_type">Search Type:</label>
+            <select id="search_type" name="search_type">
+              <option value="semantic" selected>Semantic</option>
+            </select>
+            <div class="search-type-info" id="searchTypeInfo">
+              Combines semantic understanding with keyword matching for best
+              results
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="top_k">Number of Results:</label>
+            <select id="top_k" name="top_k">
+              <option value="3">3 results</option>
+              <option value="5" selected>5 results</option>
+              <option value="10">10 results</option>
+              <option value="15">15 results</option>
+              <option value="20">20 results</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="advanced-options">
+          <h4>Advanced Search Options</h4>
+          <div class="three-column">
+            <div class="form-group">
+              <label for="embedding_weight">Semantic Weight:</label>
+              <select id="embedding_weight" name="embedding_weight">
+                <option value="0.3">30% Semantic</option>
+                <option value="0.5">50% Semantic</option>
+                <option value="0.7" selected>70% Semantic</option>
+                <option value="0.9">90% Semantic</option>
+              </select>
+              <small style="color: #666; font-size: 12px"
+                >Only applies to hybrid search</small
+              >
+            </div>
+
+            <div class="form-group">
+              <label for="group_results">Group Results:</label>
+              <select id="group_results" name="group_results">
+                <option value="true" selected>Yes - Group by document</option>
+                <option value="false">No - Flat list by relevance</option>
+              </select>
+              <small style="color: #666; font-size: 12px"
+                >Group results by source document</small
+              >
+            </div>
+
+            <div class="form-group">
+              <label for="sort_within_group">Sort Within Groups:</label>
+              <select id="sort_within_group" name="sort_within_group">
+                <option value="chunk_id" selected>By document order</option>
+                <option value="score">By relevance score</option>
+                <option value="none">No sorting</option>
+              </select>
+              <small style="color: #666; font-size: 12px"
+                >How to sort chunks within each document group</small
+              >
+            </div>
+          </div>
+        </div>
+
+        <button type="submit" class="btn-primary">Search</button>
+      </form>
+
+      <div id="result"></div>
+
+      <!-- Download section (appears after search) -->
+      <div id="downloadSection" class="download-section" style="display: none">
+        <h3>Download Results</h3>
+        <p>
+          Download a comprehensive PDF report with your question, answer, and
+          all reference contexts.
+        </p>
+        <button type="button" class="download-btn" onclick="downloadResults()">
+          Download PDF Report
+        </button>
+      </div>
+    </div>
+
+    <!-- Modal for showing full context -->
+    <div id="contextModal" class="modal">
+      <div class="modal-content">
+        <div class="modal-header">
+          <h3 class="modal-title"></h3>
+          <button class="close">&times;</button>
+        </div>
+        <div class="modal-body" id="modalContent"></div>
+      </div>
+    </div>
+
+    <div id="pdfModal" class="modal">
+      <div class="modal-content">
+        <span class="close-button"></span>
+        <div id="pdf-div" class="pdf-container"></div>
+      </div>
+    </div>
+
+    <script>
+      console.log({ API_PREFIX });
+      const viewSDKClient = new ViewSDKClient();
+      let selectedFiles = [];
+      function setupFileInput() {
+        const fileInput = document.getElementById("fileInput");
+        fileInput.addEventListener("change", function (e) {
+          handleFileSelection(e.target.files);
+        });
+      }
+
+      function setupDropZone() {
+        const dropZone = document.querySelector(".drop-zone");
+
+        dropZone.addEventListener("dragover", function (e) {
+          e.preventDefault();
+          dropZone.classList.add("drag-over");
+        });
+
+        dropZone.addEventListener("dragleave", function (e) {
+          e.preventDefault();
+          dropZone.classList.remove("drag-over");
+        });
+
+        dropZone.addEventListener("drop", function (e) {
+          e.preventDefault();
+          dropZone.classList.remove("drag-over");
+          handleFileSelection(e.dataTransfer.files);
+        });
+      }
+
+      function handleFileSelection(files) {
+        selectedFiles = Array.from(files).filter(
+          (file) => file.type === "application/pdf"
+        );
+        displaySelectedFiles();
+        updateUploadButton();
+      }
+
+      function displaySelectedFiles() {
+        const container = document.getElementById("selectedFiles");
+        if (selectedFiles.length === 0) {
+          container.innerHTML =
+            '<p style="color: #6c757d; margin: 10px 0;">No files selected</p>';
+          return;
+        }
+
+        let html =
+          '<h4 style="margin: 0 0 10px 0; color: #495057;">Selected Files:</h4>';
+        selectedFiles.forEach((file, index) => {
+          const size = (file.size / 1024 / 1024).toFixed(2);
+          html += `
+            <div class="selected-file-item" style="display: flex; justify-content: space-between; align-items: center; padding: 8px; background: #e9ecef; border-radius: 4px; margin-bottom: 5px;">
+              <span style="font-weight: 500;">${file.name}</span>
+              <div>
+                <span style="color: #6c757d; margin-right: 10px;">${size} MB</span>
+                <button onclick="removeSelectedFile(${index})" style="background: #dc3545; color: white; border: none; border-radius: 3px; padding: 2px 8px; cursor: pointer;">Remove</button>
+              </div>
+            </div>
+          `;
+        });
+        container.innerHTML = html;
+      }
+
+      function removeSelectedFile(index) {
+        selectedFiles.splice(index, 1);
+        displaySelectedFiles();
+        updateUploadButton();
+      }
+
+      function updateUploadButton() {
+        const uploadBtn = document.getElementById("uploadBtn");
+        uploadBtn.disabled = selectedFiles.length === 0;
+      }
+
+      async function uploadFiles() {
+        if (selectedFiles.length === 0) return;
+
+        const uploadBtn = document.getElementById("uploadBtn");
+        const originalText = uploadBtn.innerHTML;
+        uploadBtn.innerHTML = "Uploading...";
+        uploadBtn.disabled = true;
+
+        try {
+          const formData = new FormData();
+          selectedFiles.forEach((file) => formData.append("files", file));
+
+          // Add configuration
+          formData.append(
+            "chunk_size",
+            document.getElementById("chunkSize").value
+          );
+          formData.append(
+            "chunk_overlap",
+            document.getElementById("chunkOverlap").value
+          );
+          formData.append(
+            "table_output_format",
+            document.getElementById("tableFormat").value
+          );
+
+          const response = await fetch(API_PREFIX + "/upload", {
+            method: "POST",
+            body: formData,
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            showNotification(
+              `Successfully uploaded ${data.files.length} PDF(s). Total chunks: ${data.total_chunks}`,
+              "success"
+            );
+
+            // Clear selection and reload files list
+            selectedFiles = [];
+            displaySelectedFiles();
+            loadUploadedFiles();
+            loadStatus(); // Refresh status
+          } else {
+            showNotification("Upload failed: " + data.error, "error");
+          }
+        } catch (error) {
+          showNotification("Upload error: " + error.message, "error");
+        } finally {
+          uploadBtn.innerHTML = originalText;
+          updateUploadButton();
+        }
+      }
+
+      async function loadUploadedFiles() {
+        try {
+          const response = await fetch(API_PREFIX + "/list-files");
+          const data = await response.json();
+
+          const container = document.getElementById("uploadedFilesList");
+          const rebuildBtn = document.getElementById("rebuildBtn");
+
+          if (data.success && data.files.length > 0) {
+            let html = `
+              <div class="files-summary" style="background: #e9ecef; padding: 10px; border-radius: 5px; margin-bottom: 15px;">
+                <strong>${data.total} files uploaded</strong> • Total size: ${data.total_size_readable}
+              </div>
+            `;
+
+            data.files.forEach((file) => {
+              html += `
+                <div class="file-item">
+                  <div class="file-info-left">
+                    <div class="file-name">${file.filename}</div>
+                    <div class="file-details">
+                      Size: ${file.size_readable} • Modified: ${new Date(
+                file.modified
+              ).toLocaleDateString()}
+                    </div>
+                  </div>
+                  <div class="file-actions">
+                    <button class="btn-link" onclick="window.open('${API_PREFIX}${
+                file.url
+              }', '_blank')">View PDF</button>
+                  </div>
+                </div>
+              `;
+            });
+
+            container.innerHTML = html;
+            rebuildBtn.disabled = false;
+          } else {
+            container.innerHTML =
+              '<div class="no-files-message">No PDF files uploaded yet. Use the upload section above to add documents.</div>';
+            rebuildBtn.disabled = true;
+          }
+        } catch (error) {
+          console.error("Error loading files:", error);
+          document.getElementById("uploadedFilesList").innerHTML =
+            '<div class="no-files-message">Error loading files list.</div>';
+        }
+      }
+
+      async function rebuildFromExisting() {
+        if (
+          !confirm(
+            "Rebuild the search index with current settings? This will reprocess all uploaded PDFs."
+          )
+        ) {
+          return;
+        }
+
+        const rebuildBtn = document.getElementById("rebuildBtn");
+        const originalText = rebuildBtn.innerHTML;
+        rebuildBtn.innerHTML = "Rebuilding...";
+        rebuildBtn.disabled = true;
+
+        try {
+          const requestData = {
+            chunk_size: parseInt(document.getElementById("chunkSize").value),
+            chunk_overlap: parseInt(
+              document.getElementById("chunkOverlap").value
+            ),
+            table_output_format: document.getElementById("tableFormat").value,
+          };
+
+          const response = await fetch(API_PREFIX + "/rebuild-from-existing", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestData),
+          });
+
+          const data = await response.json();
+
+          if (response.ok && data.success) {
+            showNotification(
+              `Successfully rebuilt index from ${data.files.length} PDF(s). Total chunks: ${data.total_chunks}`,
+              "success"
+            );
+            loadStatus(); // Refresh status
+          } else {
+            showNotification("Rebuild failed: " + data.error, "error");
+          }
+        } catch (error) {
+          showNotification("Rebuild error: " + error.message, "error");
+        } finally {
+          rebuildBtn.innerHTML = originalText;
+          rebuildBtn.disabled = false;
+        }
+      }
+
+      async function refreshIndex() {
+        if (
+          !confirm(
+            "Are you sure you want to clear the current index? This will remove all uploaded documents and you will need to re-upload them."
+          )
+        ) {
+          return;
+        }
+
+        try {
+          const response = await fetch(API_PREFIX + "/refresh", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ clear_files: true }),
+          });
+
+          const data = await response.json();
+
+          if (response.ok) {
+            showNotification("Index cleared successfully!", "success");
+
+            // Clear UI
+            selectedFiles = [];
+            displaySelectedFiles();
+            loadUploadedFiles();
+            loadStatus();
+
+            // Clear other UI elements if they exist
+            const resultDiv = document.getElementById("result");
+            if (resultDiv) resultDiv.innerHTML = "";
+
+            const downloadSection = document.getElementById("downloadSection");
+            if (downloadSection) downloadSection.style.display = "none";
+          } else {
+            showNotification("Failed to clear index: " + data.error, "error");
+          }
+        } catch (error) {
+          showNotification("Error clearing index: " + error.message, "error");
+        }
+      }
+
+      function openPdfModal(pdfUrl, pageNumber, chunkText = null) {
+        const pdfModal = document.getElementById("pdfModal");
+        const pdfDivId = "pdf-div";
+
+        // Updated viewer configuration to avoid conflicts
+        const viewerConfig = {
+          embedMode: "SIZED_CONTAINER", // Changed from FULL_WINDOW
+          defaultViewMode: "FIT_PAGE",
+          showAnnotationTools: false,
+          showLeftHandPanel: true, // Enable for better navigation
+          showPageControls: true,
+          showDownloadPDF: false,
+          showPrintPDF: false,
+          showThumbnails: true, // Enable thumbnails for better navigation
+          showFullScreen: false, // Disable to avoid conflicts
+          enableSearchAPIs: true, // Explicitly enable search APIs
+          includePDFAnnotations: false,
+        };
+
+        // Show the modal
+        pdfModal.style.display = "block";
+
+        viewSDKClient
+          .ready()
+          .then(() => {
+            viewSDKClient
+              .previewFile(pdfDivId, viewerConfig, pdfUrl)
+              .then((adobeViewer) => {
+                console.log("PDF loaded successfully.");
+
+                // Wait a bit longer for the viewer to fully initialize
+                setTimeout(() => {
+                  adobeViewer
+                    .getAPIs()
+                    .then((apis) => {
+                      console.log("APIs obtained successfully");
+
+                      // Navigate to the page first
+                      if (pageNumber) {
+                        apis
+                          .gotoLocation(pageNumber)
+                          .then(() => {
+                            console.log(`Navigated to page ${pageNumber}`);
+
+                            // If we have chunk text, search for it and highlight
+                            if (chunkText && chunkText.trim()) {
+                              const searchText = prepareSearchText(chunkText);
+
+                              if (searchText) {
+                                setTimeout(() => {
+                                  searchAndHighlightText(
+                                    apis,
+                                    searchText,
+                                    pageNumber
+                                  );
+                                }, 1500); // Longer delay for search
+                              }
+                            }
+                          })
+                          .catch((navError) => {
+                            console.log("Error navigating to page:", navError);
+                            // Still try to search even if navigation fails
+                            if (chunkText && chunkText.trim()) {
+                              const searchText = prepareSearchText(chunkText);
+                              if (searchText) {
+                                setTimeout(() => {
+                                  searchAndHighlightText(
+                                    apis,
+                                    searchText,
+                                    pageNumber
+                                  );
+                                }, 1500);
+                              }
+                            }
+                          });
+                      } else {
+                        // No page number, just search if we have text
+                        if (chunkText && chunkText.trim()) {
+                          const searchText = prepareSearchText(chunkText);
+                          if (searchText) {
+                            setTimeout(() => {
+                              searchAndHighlightText(
+                                apis,
+                                searchText,
+                                pageNumber
+                              );
+                            }, 1500);
+                          }
+                        }
+                      }
+                    })
+                    .catch((apiError) => {
+                      console.log("Error accessing PDF APIs:", apiError);
+                      showNotification(
+                        "PDF loaded, but search functionality unavailable",
+                        "warning"
+                      );
+                    });
+                }, 2000); // Wait 2 seconds for full initialization
+              })
+              .catch((error) => {
+                console.log("Error previewing file:", error);
+                showNotification("Error loading PDF", "error");
+              });
+          })
+          .catch((error) => {
+            console.log("Adobe SDK not ready:", error);
+            showNotification("PDF viewer not ready", "error");
+          });
+      }
+
+      // Modified function to extract only the first line from chunk content
+      function prepareSearchText(chunkText) {
+        if (!chunkText) return null;
+
+        // Remove HTML tags and decode HTML entities only
+        let cleanText = chunkText.replace(/<[^>]*>/g, " ");
+        cleanText = cleanText.replace(/&nbsp;/g, " ");
+        cleanText = cleanText.replace(/&amp;/g, "&");
+        cleanText = cleanText.replace(/&lt;/g, "<");
+        cleanText = cleanText.replace(/&gt;/g, ">");
+        cleanText = cleanText.replace(/&quot;/g, '"');
+
+        // Try multiple line break patterns to find the actual first line
+        let firstLine;
+
+        // Try different line break patterns
+        if (cleanText.includes("\n")) {
+          firstLine = cleanText.split("\n")[0];
+        } else if (cleanText.includes("\r\n")) {
+          firstLine = cleanText.split("\r\n")[0];
+        } else if (cleanText.includes("\r")) {
+          firstLine = cleanText.split("\r")[0];
+        } else {
+          // If no line breaks found, look for sentence boundaries that might indicate line breaks
+          const sentenceEnd = cleanText.search(/\.\s+[A-Z]/);
+          if (sentenceEnd !== -1) {
+            firstLine = cleanText.substring(0, sentenceEnd + 1);
+          } else {
+            // Take first 100 characters as fallback
+            firstLine =
+              cleanText.length > 100
+                ? cleanText.substring(0, 100) + "..."
+                : cleanText;
+          }
+        }
+
+        // Only trim whitespace from ends - no other modifications
+        firstLine = firstLine.trim();
+
+        console.log(
+          "Original chunk text:",
+          cleanText.substring(0, 200) + "..."
+        );
+        console.log("Prepared search text (first line):", firstLine);
+        return firstLine.length > 0 ? firstLine : null;
+      }
+
+      // Function to search and highlight text in the PDF
+      async function searchAndHighlightText(apis, searchText, targetPage) {
+        try {
+          console.log("Searching for first line text:", searchText);
+          console.log("Available APIs:", Object.keys(apis));
+
+          // Check if search API is available
+          if (!apis.search && !apis.performSearch) {
+            console.log("Search API not available");
+            showNotification(
+              "Search functionality not available in this PDF viewer",
+              "warning"
+            );
+            return;
+          }
+
+          let searchResults = null;
+
+          // Method 1: Try the search() method which returns a controller
+          console.log("Trying method 1: apis.search() with controller");
+          try {
+            const searchController = await apis.search(searchText, {
+              caseSensitive: false,
+              wholeWordsOnly: false,
+            });
+
+            console.log("Search controller received:", searchController);
+
+            if (searchController && searchController.onResultsUpdate) {
+              // Set up a promise to wait for search results
+              searchResults = await new Promise((resolve, reject) => {
+                const timeout = setTimeout(() => {
+                  reject(new Error("Search timeout"));
+                }, 5000);
+
+                searchController.onResultsUpdate((results) => {
+                  clearTimeout(timeout);
+                  console.log("Search results from controller:", results);
+                  resolve(results);
+                });
+              });
+            }
+
+            console.log("Method 1 results:", searchResults);
+          } catch (e) {
+            console.log("Method 1 failed:", e);
+          }
+
+          // Method 2: Try performSearch if search didn't work
+          if (
+            !searchResults ||
+            (Array.isArray(searchResults) && searchResults.length === 0)
+          ) {
+            console.log("Trying method 2: apis.performSearch()");
+            try {
+              searchResults = await apis.performSearch(searchText, {
+                caseSensitive: false,
+                wholeWordsOnly: false,
+              });
+              console.log("Method 2 results:", searchResults);
+            } catch (e) {
+              console.log("Method 2 failed:", e);
+            }
+          }
+
+          // Method 3: Try performSearch without options
+          if (
+            !searchResults ||
+            (Array.isArray(searchResults) && searchResults.length === 0)
+          ) {
+            console.log(
+              "Trying method 3: apis.performSearch() without options"
+            );
+            try {
+              searchResults = await apis.performSearch(searchText);
+              console.log("Method 3 results:", searchResults);
+            } catch (e) {
+              console.log("Method 3 failed:", e);
+            }
+          }
+          let hasResults = false;
+          let resultToUse = null;
+
+          if (searchResults) {
+            // Handle object format (what you're actually getting)
+            if (searchResults.totalResults && searchResults.totalResults > 0) {
+              hasResults = true;
+              resultToUse = {
+                page: searchResults.currentResult.pageNumber,
+                pageIndex: searchResults.currentResult.pageNumber,
+                index: searchResults.currentResult.index,
+              };
+              console.log("Found results in object format:", searchResults);
+            }
+            // Handle array format (fallback)
+            else if (Array.isArray(searchResults) && searchResults.length > 0) {
+              hasResults = true;
+              resultToUse = searchResults[0];
+              console.log("Found results in array format:", searchResults);
+            }
+          }
+
+          if (hasResults && resultToUse) {
+            console.log("Search results found - using result:", resultToUse);
+
+            // Find the best result
+            let targetResult = resultToUse;
+
+            // If we have a target page, check if the result matches
+            if (targetPage) {
+              const resultPage =
+                targetResult.page || targetResult.pageIndex || targetPage;
+              if (resultPage !== targetPage) {
+                console.log(
+                  `Result found on page ${resultPage}, but target was page ${targetPage}`
+                );
+              }
+            }
+
+            if (targetResult) {
+              const resultPage =
+                targetResult.page || targetResult.pageIndex || targetPage;
+              console.log("Using search result on page:", resultPage);
+
+              try {
+                // Navigate to the page with the result
+                await apis.gotoLocation(resultPage);
+
+                // The search should already be highlighted by the Adobe viewer
+                showNotification(
+                  `Found and navigated to first line on page ${resultPage}`,
+                  "success"
+                );
+              } catch (navError) {
+                console.log("Error navigating to search result:", navError);
+                showNotification(
+                  "First line found but navigation failed",
+                  "warning"
+                );
+              }
+            }
+          } else {
+            console.log("No search results found for first line");
+            // Try a fallback with just key words from the first line
+            await tryFirstLineKeywordSearch(apis, searchText, targetPage);
+          }
+        } catch (error) {
+          console.log("Search error:", error);
+          if (targetPage) {
+            try {
+              await apis.gotoLocation(targetPage);
+              showNotification(`Navigated to page ${targetPage}`, "info");
+            } catch (navError) {
+              console.log("Navigation also failed:", navError);
+              showNotification("Unable to search or navigate", "error");
+            }
+          } else {
+            showNotification("Search failed", "warning");
+          }
+        }
+      }
+
+      // Modified fallback search to focus on keywords from the first line
+      async function tryFirstLineKeywordSearch(
+        apis,
+        firstLineText,
+        targetPage
+      ) {
+        try {
+          // Extract meaningful keywords from the first line only
+          const words = firstLineText
+            .split(/\s+/)
+            .map((word) => word.replace(/[^\w]/g, "")) // Remove punctuation from words
+            .filter(
+              (word) =>
+                word.length > 3 &&
+                !/^(the|and|for|are|but|not|you|all|can|had|her|was|one|our|out|day|get|has|him|his|how|man|new|now|old|see|two|way|who|its|did|yes|yet|nor|off|own|say|she|too|use|this|that|with|have|they|will|been|from|they|were|said|each|what|than|many|some|time|very|when|much|would|there|could|other|after|first|well|water|long|little|most|only|may|take|come|made|over|think|also|back|know|good|give|man|here|where|through|much|before|move|right|too|any|same|tell|does|might|show|should|around|because|again|place|still|such|every|great|small|another|found|why|between|important|turn|need|point|means|under|scenario)$/i.test(
+                  word.toLowerCase()
+                )
+            );
+
+          if (words.length === 0) {
+            if (targetPage) {
+              await apis.gotoLocation(targetPage);
+              showNotification(`Navigated to page ${targetPage}`, "info");
+            }
+            return;
+          }
+
+          // Try searching for the most meaningful words from the first line
+          for (let i = 0; i < Math.min(3, words.length); i++) {
+            const keyword = words[i];
+            console.log("Trying first line keyword search with:", keyword);
+
+            try {
+              const results = await apis.search(keyword, {
+                caseSensitive: false,
+                wholeWordsOnly: false,
+              });
+
+              if (results && results.length > 0) {
+                const result =
+                  results.find((r) => r.page === targetPage) || results[0];
+                await apis.gotoLocation(result.page);
+                showNotification(
+                  `Found similar content from first line on page ${result.page}`,
+                  "success"
+                );
+                return; // Exit once we find something
+              }
+            } catch (searchError) {
+              console.log(
+                `Search failed for keyword "${keyword}":`,
+                searchError
+              );
+              continue; // Try next keyword
+            }
+          }
+
+          // If all keyword searches failed, just navigate to target page
+          if (targetPage) {
+            await apis.gotoLocation(targetPage);
+            showNotification(`Navigated to page ${targetPage}`, "info");
+          }
+        } catch (error) {
+          console.log("Keyword search failed:", error);
+          if (targetPage) {
+            try {
+              await apis.gotoLocation(targetPage);
+              showNotification(`Navigated to page ${targetPage}`, "info");
+            } catch (navError) {
+              showNotification("Unable to navigate", "error");
+            }
+          }
+        }
+      }
+      async function trySimpleSearch(apis, searchText, targetPage) {
+        try {
+          // Extract just the first few meaningful words
+          const words = searchText
+            .split(/\s+/)
+            .filter(
+              (word) =>
+                word.length > 3 &&
+                !/^(the|and|for|are|but|not|you|all|can|had|her|was|one|our|out|day|get|has|him|his|how|man|new|now|old|see|two|way|who|its|did|yes|yet|nor|off|own|say|she|too|use)$/i.test(
+                  word
+                )
+            );
+
+          if (words.length === 0) {
+            if (targetPage) {
+              await apis.gotoLocation(targetPage);
+              showNotification(`Navigated to page ${targetPage}`, "info");
+            }
+            return;
+          }
+
+          // Try searching for the first meaningful word
+          const simpleSearchTerm = words[0];
+          console.log("Trying simple search with:", simpleSearchTerm);
+
+          const results = await apis.search(simpleSearchTerm, {
+            caseSensitive: false,
+            wholeWordsOnly: false,
+          });
+
+          if (results && results.length > 0) {
+            const result =
+              results.find((r) => r.page === targetPage) || results[0];
+            await apis.gotoLocation(result.page);
+            showNotification(
+              `Found similar content on page ${result.page}`,
+              "success"
+            );
+          } else if (targetPage) {
+            await apis.gotoLocation(targetPage);
+            showNotification(`Navigated to page ${targetPage}`, "info");
+          }
+        } catch (error) {
+          console.log("Simple search failed:", error);
+          if (targetPage) {
+            try {
+              await apis.gotoLocation(targetPage);
+              showNotification(`Navigated to page ${targetPage}`, "info");
+            } catch (navError) {
+              showNotification("Unable to navigate", "error");
+            }
+          }
+        }
+      }
+
+      document.addEventListener("DOMContentLoaded", () => {
+        setupFileInput();
+        setupDropZone();
+        loadUploadedFiles();
+
+        const pdfModal = document.getElementById("pdfModal");
+        const closeButton = pdfModal.querySelector(".close-button");
+
+        closeButton.addEventListener("click", () => {
+          pdfModal.style.display = "none";
+          // Destroy the viewer instance to prevent multiple instances
+          if (viewSDKClient.adobeDCView) {
+            viewSDKClient.adobeDCView.destroy();
+          }
+        });
+
+        window.onclick = (event) => {
+          if (event.target == pdfModal) {
+            pdfModal.style.display = "none";
+            if (viewSDKClient.adobeDCView) {
+              viewSDKClient.adobeDCView.destroy();
+            }
+          }
+        };
+
+        const resultsDiv = document.getElementById("result");
+
+        // Enhanced event delegation with better debugging
+        resultsDiv.addEventListener("click", (event) => {
+          console.log("Click detected on:", event.target);
+          console.log("Event target classes:", event.target.className);
+          console.log("Event target dataset:", event.target.dataset);
+
+          // Check for PDF buttons first (unchanged)
+          const targetButton = event.target.closest(
+            "button.btn-outline-info, button.view-pdf-btn"
+          );
+          if (targetButton) {
+            event.stopPropagation();
+            const pdfUrl = targetButton.dataset.pdfUrl;
+            const pageNumber = parseInt(targetButton.dataset.pageNumber, 10);
+            const chunkText = targetButton.dataset.chunkText; // Get chunk text
+
+            // Call enhanced openPdfModal with chunk text
+            openPdfModal("pdf/" + pdfUrl, pageNumber, chunkText);
+            return;
+          }
+
+          const clickableItem = event.target.closest(
+            ".reference-item, .chunk-item, .document-chunk"
+          );
+
+          console.log("Clickable item found:", clickableItem);
+
+          if (clickableItem) {
+            event.stopPropagation();
+
+            // FIXED: More robust data attribute extraction
+            const source = clickableItem.dataset.source;
+            let chunkId =
+              clickableItem.dataset.chunkId ||
+              clickableItem.dataset.globalId ||
+              clickableItem.dataset.chunk_id; // Support snake_case too
+
+            console.log("Extracted data:", {
+              source,
+              chunkId,
+              element: clickableItem.className,
+              allDataset: clickableItem.dataset,
+            });
+
+            // Validate required data
+            if (source && chunkId) {
+              console.log(
+                "Calling showChunkContext with:",
+                source,
+                parseInt(chunkId, 10)
+              );
+              showChunkContext(source, parseInt(chunkId, 10));
+            } else {
+              console.error("Missing required data:", { source, chunkId });
+              showModal(
+                "Error",
+                "Missing chunk data for context display",
+                "error"
+              );
+            }
+            return;
+          }
+
+          console.log("No matching clickable element found");
+        });
+
+        // Modal close functionality
+        const modal = document.getElementById("contextModal");
+        const closeBtn = modal.querySelector(".close");
+
+        closeBtn.onclick = function () {
+          modal.style.display = "none";
+        };
+
+        window.onclick = function (event) {
+          if (event.target === modal) {
+            modal.style.display = "none";
+          }
+        };
+      });
+
+      // Download functionality
+      async function downloadResults() {
+        const resultDiv = document.getElementById("result");
+        if (
+          !resultDiv.innerHTML.includes("answer-title") ||
+          !resultDiv.innerHTML.includes("Answer")
+        ) {
+          showNotification(
+            "No search results to download. Please perform a search first.",
+            "warning"
+          );
+          return;
+        }
+
+        const downloadBtn = document.querySelector(".download-btn");
+        const originalText = downloadBtn.innerHTML;
+        downloadBtn.innerHTML = "Generating PDF...";
+        downloadBtn.disabled = true;
+
+        try {
+          const response = await fetch(API_PREFIX + "/download_results", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+          });
+
+          if (response.ok) {
+            const blob = await response.blob();
+            const url = window.URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.style.display = "none";
+            a.href = url;
+            a.download =
+              "search_results_" +
+              new Date().toISOString().split("T")[0] +
+              ".pdf";
+            document.body.appendChild(a);
+            a.click();
+            window.URL.revokeObjectURL(url);
+            document.body.removeChild(a);
+            showNotification("PDF downloaded successfully!", "success");
+          } else {
+            const error = await response.json();
+            showNotification("Download failed: " + error.error, "error");
+          }
+        } catch (error) {
+          showNotification("Download error: " + error.message, "error");
+        } finally {
+          downloadBtn.innerHTML = originalText;
+          downloadBtn.disabled = false;
+        }
+      }
+
+      // Python-styled functions for grouped references
+      function displayQueryResults(data) {
+        const resultsDiv = document.getElementById("result");
+        let referencesHtml = "";
+
+        if (data.answer) {
+          // Display the answer
+          const answerHtml = `
+                    <div class="answer-section">
+                        <div class="answer-title">Answer</div>
+                        <div class="answer-text">${data.answer}</div>
+                    </div>
+                `;
+
+          // Create search summary
+          const searchSummary = data.search_type_summary || {};
+          const searchSummaryHtml = `
+                    <div class="search-summary">
+                        <span class="search-summary-title">Search Results:</span>
+                        <span class="search-count">Total: ${
+                          searchSummary.total || 0
+                        }</span>
+                        ${
+                          searchSummary.semantic > 0
+                            ? `<span class="search-type-count semantic">Semantic: ${searchSummary.semantic}</span>`
+                            : ""
+                        }
+                        ${
+                          searchSummary.keyword > 0
+                            ? `<span class="search-type-count keyword">Keyword: ${searchSummary.keyword}</span>`
+                            : ""
+                        }
+                        ${
+                          searchSummary.hybrid > 0
+                            ? `<span class="search-type-count hybrid">Hybrid: ${searchSummary.hybrid}</span>`
+                            : ""
+                        }
+                    </div>
+                `;
+
+          // Use grouped hits if available, otherwise fall back to individual hits
+          const hitsToDisplay = data.grouped_hits || [];
+
+          if (hitsToDisplay.length > 0) {
+            const documentGroupsHtml = buildDocumentGroupsHtml(hitsToDisplay);
+            referencesHtml = `
+                <div class="references-section">
+                    <div class="references-title">References (${hitsToDisplay.length} documents)</div>
+                    ${searchSummaryHtml}
+                    ${documentGroupsHtml}
+                </div>
+            `;
+          } else if (data.hits && data.hits.length > 0) {
+            // Fallback to individual hits if grouped_hits not available
+            const individualHitsHtml = buildIndividualHitsHtml(data.hits);
+            referencesHtml = `
+                <div class="references-section">
+                    <div class="references-title">References (${data.hits.length})</div>
+                    ${searchSummaryHtml}
+                    ${individualHitsHtml}
+                </div>
+            `;
+          }
+
+          resultsDiv.innerHTML = answerHtml + referencesHtml;
+        }
+      }
+
+      function buildDocumentGroupsHtml(groupedHits) {
+        return groupedHits
+          .map((group, groupIndex) => {
+            const chunksHtml = buildChunksHtml(group.chunks, group.source);
+            const searchTypeBadges = group.search_types
+              .map(
+                (type) =>
+                  `<span class="search-type-badge ${type}">${type}</span>`
+              )
+              .join("");
+
+            return `
+                    <div class="document-group" data-source="${group.source}">
+                        <div class="document-header" onclick="toggleDocumentChunks('${
+                          group.source
+                        }')">
+                            <div class="document-info">
+                                <span class="document-name">${
+                                  group.display_name
+                                }</span>
+                                <div class="document-stats">
+                                    <span class="chunk-count">${
+                                      group.chunk_count
+                                    } chunk${
+              group.chunk_count > 1 ? "s" : ""
+            }</span>
+                                    <span class="best-score">Best: ${
+                                      group.best_score
+                                    }</span>
+                                    <span class="avg-score">Avg: ${
+                                      group.avg_score
+                                    }</span>
+                                    ${searchTypeBadges}
+                                </div>
+                            </div>
+                            <span class="expand-icon">▼</span>
+                        </div>
+                        <div class="document-chunks" id="chunks-${groupIndex}" style="display: none;">
+                            ${chunksHtml}
+                            <button class="view-document-btn" onclick="showDocumentContext('${
+                              group.source
+                            }')">
+                                View entire document (${
+                                  group.chunk_count
+                                } chunks)
+                            </button>
+                        </div>
+                    </div>
+                `;
+          })
+          .join("");
+      }
+
+      function buildChunksHtml(chunks, source) {
+        const sortedChunks = [...chunks].sort(
+          (a, b) => a.chunk_id - b.chunk_id
+        );
+        return sortedChunks
+          .map((chunk, docIndex) => {
+            const documentRelativeId = docIndex + 1;
+            const globalId = chunk.chunk_id;
+            const pageNumber = chunk.page_number || 1;
+
+            // Sanitize the text snippet
+            const sanitizedTextSnippet = escapeHtml(
+              chunk.text_snippet || "No preview available"
+            );
+
+            // Create the button with data attributes including chunk text
+            const pdfButtonHtml = `
+              <button
+                  class="view-pdf-btn btn-outline-info"
+                  data-pdf-url="${source}"
+                  data-page-number="${pageNumber}"
+                  data-chunk-text="${escapeHtml(chunk.text_snippet || "")}">
+                  View & Highlight PDF
+              </button>
+            `;
+
+            return `
+              <div class="chunk-item" 
+                  data-source="${escapeHtml(source)}" 
+                  data-chunk-id="${globalId}"
+                  data-document-relative-id="${documentRelativeId}">
+                <div class="chunk-header">
+                  <div>
+                    <span class="chunk-id">Chunk ${documentRelativeId}</span>
+                  </div>  
+                  <div class="chunk-scores">
+                    ${pdfButtonHtml}
+                    <span class="chunk-score">${chunk.score.toFixed(3)}</span>
+                    <span class="search-type-badge ${chunk.search_type}">${
+              chunk.search_type
+            }</span>
+                  </div>
+                </div>
+                <div class="chunk-preview">${sanitizedTextSnippet}</div>
+                <div class="click-hint">Click to view full context</div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      function buildIndividualHitsHtml(hits) {
+        return hits
+          .map((hit) => {
+            const pageInfoHtml = hit.page_number
+              ? `<div class="page-info">Page ${hit.page_number}</div>`
+              : "";
+            const searchTypeBadge = hit.search_type
+              ? `<span class="search-type-badge ${hit.search_type}">${hit.search_type}</span>`
+              : "";
+
+            // Store data attributes instead of inline onclick
+            return `
+              <div class="reference-item" 
+                  data-source="${escapeHtml(hit.source)}" 
+                  data-chunk-id="${hit.chunk_id}">
+                <div class="reference-header">
+                  <span>${escapeHtml(hit.source.split(/[\\\/]/).pop())}</span>
+                  <div>
+                    <span class="reference-score">${hit.score.toFixed(3)}</span>
+                    ${searchTypeBadge}
+                  </div>
+                </div>
+                ${pageInfoHtml}
+                <div class="reference-preview">${escapeHtml(
+                  hit.text_snippet
+                )}</div>
+                <div class="click-hint">Click to view full context</div>
+              </div>
+            `;
+          })
+          .join("");
+      }
+
+      function toggleDocumentChunks(source) {
+        const allChunks = document.querySelectorAll(".document-chunks");
+        const allIcons = document.querySelectorAll(".expand-icon");
+        const targetChunks = document.querySelector(
+          `[data-source="${source}"] .document-chunks`
+        );
+        const targetIcon = document.querySelector(
+          `[data-source="${source}"] .expand-icon`
+        );
+
+        // Close all other expanded documents
+        allChunks.forEach((chunks, index) => {
+          if (chunks !== targetChunks) {
+            chunks.style.display = "none";
+            allIcons[index].textContent = "▼";
+          }
+        });
+
+        // Toggle the clicked document
+        if (targetChunks.style.display === "none") {
+          targetChunks.style.display = "block";
+          targetIcon.textContent = "▲";
+        } else {
+          targetChunks.style.display = "none";
+          targetIcon.textContent = "▼";
+        }
+      }
+
+      function showChunkContext(source, chunkId) {
+        console.log("showChunkContext called with:", { source, chunkId });
+
+        // Validate inputs
+        if (!source || chunkId === undefined || chunkId === null) {
+          console.error("Invalid parameters for showChunkContext:", {
+            source,
+            chunkId,
+          });
+          showModal("Error", "Invalid chunk data", "error");
+          return;
+        }
+
+        const requestData = {
+          source: source,
+          chunk_id: chunkId,
+          context_type: "chunk",
+        };
+
+        console.log("Making API request with:", requestData);
+
+        fetch(API_PREFIX + "/get_context", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(requestData),
+        })
+          .then((response) => response.json())
+          .then(handleChunkContextResponse)
+          .catch(handleContextError);
+      }
+
+      function handleChunkContextResponse(data) {
+        if (data.error) {
+          showModal("Error", `Error: ${data.error}`, "error");
+        } else {
+          const pageInfo =
+            data.metadata && data.metadata.page_number
+              ? `<br>Page: ${data.metadata.page_number}`
+              : "";
+
+          const modalContent = `
+                    <div class="context-header">
+                        <h3>${data.chunk_info}</h3>
+                        <div class="context-meta">
+                            Source: ${data.source
+                              .split("/")
+                              .pop()
+                              .split("\\")
+                              .pop()}<br>
+                            Chunk ID: ${data.chunk_id}
+                            ${
+                              data.chunk_position
+                                ? `<br>Position: ${data.chunk_position} of ${data.total_chunks_in_doc}`
+                                : ""
+                            }
+                            ${pageInfo}
+                        </div>
+                    </div>
+                    <div class="llm-context-section">
+                        <h4>Context Format:</h4>
+                        <div class="llm-context-text">${data.llm_context}</div>
+                    </div>
+                    <div class="raw-content-section">
+                        <h4>Raw Content:</h4>
+                        <div class="context-text">${data.full_text}</div>
+                    </div>
+                    <div class="context-actions">
+                        <button onclick="showDocumentContext('${
+                          data.source
+                        }')" class="btn-secondary">View Full Document</button>
+                    </div>
+                `;
+          showModal("Chunk Context", modalContent, "context");
+        }
+      }
+
+      function showDocumentContext(source) {
+        const requestData = {
+          source,
+          context_type: "document",
+        };
+
+        fetch(API_PREFIX + "/get_context", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(requestData),
+        })
+          .then((response) => response.json())
+          .then(handleDocumentContextResponse)
+          .catch(handleContextError);
+      }
+
+      function handleDocumentContextResponse(data) {
+        if (data.error) {
+          showModal("Error", `Error: ${data.error}`, "error");
+        } else {
+          const chunksListHtml = buildDocumentChunksListHtml(
+            data.chunks,
+            data.related_search_chunks || [],
+            data.source
+          );
+          const modalContent = `
+            <div class="context-header">
+              <h3>${data.display_name || "Unknown Document"}</h3>
+              <div class="context-meta">
+                Total chunks: ${
+                  data.total_chunks || (data.chunks ? data.chunks.length : 0)
+                }<br>
+                ${
+                  data.related_search_chunks &&
+                  data.related_search_chunks.length > 0
+                    ? `Matching search chunks: ${data.related_search_chunks.length}`
+                    : ""
+                }
+              </div>
+            </div>
+            <div class="llm-context-section">
+              <h4>Complete Context:</h4>
+              <div class="llm-context-text">${
+                data.llm_context || "No context available"
+              }</div>
+            </div>
+            <div class="document-chunks-list">
+              <h4>Individual Chunks:</h4>
+              ${chunksListHtml}
+            </div>
+          `;
+          showModal("Document Context", modalContent, "document-context");
+        }
+      }
+
+      function escapeHtml(text) {
+        if (typeof text !== "string") return "";
+
+        const map = {
+          "&": "&amp;",
+          "<": "&lt;",
+          ">": "&gt;",
+          '"': "&quot;",
+          "'": "&#039;",
+        };
+
+        return text.replace(/[&<>"']/g, function (m) {
+          return map[m];
+        });
+      }
+
+      function buildDocumentChunksListHtml(
+        chunks,
+        relatedSearchChunks,
+        source
+      ) {
+        // Validate inputs
+        if (!chunks || !Array.isArray(chunks)) {
+          return '<div class="no-chunks">No chunks available</div>';
+        }
+
+        if (!relatedSearchChunks) {
+          relatedSearchChunks = [];
+        }
+
+        // Create a mapping of global chunk IDs to document-relative chunk IDs
+        const chunkIdMapping = {};
+        chunks.forEach((chunk, index) => {
+          const globalId = chunk.global_chunk_id || chunk.chunk_id;
+          if (globalId) {
+            chunkIdMapping[globalId] = index + 1; // Document-relative numbering
+          }
+        });
+
+        // Create set of related chunk IDs (using document-relative IDs)
+        const relatedChunkIds = new Set(
+          relatedSearchChunks
+            .map((chunk) => {
+              const globalId = chunk.chunk_id;
+              return chunkIdMapping[globalId] || globalId;
+            })
+            .filter((id) => id !== undefined && id !== null)
+        );
+
+        return chunks
+          .map((chunk, index) => {
+            if (!chunk) return ""; // Skip null/undefined chunks
+
+            const documentRelativeId = index + 1; // Document-relative ID (1, 2, 3, etc.)
+            const globalId = chunk.global_chunk_id || chunk.chunk_id; // Global ID for API calls
+            const isSearchMatch = relatedChunkIds.has(documentRelativeId);
+
+            // Handle missing data gracefully
+            const pageInfo = chunk.page_number
+              ? `<span class="page-small">Page ${chunk.page_number}</span>`
+              : "";
+
+            const searchMatchIndicator = isSearchMatch
+              ? '<span class="search-match-indicator">Match</span>'
+              : "";
+
+            // Escape HTML in text snippet to prevent XSS
+            const textSnippet = chunk.text_snippet
+              ? escapeHtml(chunk.text_snippet)
+              : "No preview available";
+
+            return `
+              <div class="document-chunk ${isSearchMatch ? "search-match" : ""}"
+                  onclick="showChunkContext('${escapeHtml(source || "")}', ${
+              globalId || "null"
+            })">
+                <div class="chunk-header-small">
+                  <span>Chunk ${documentRelativeId}</span>
+                  ${pageInfo}
+                  ${searchMatchIndicator}
+                </div>
+                <div class="chunk-text-small">${textSnippet}</div>
+              </div>
+            `;
+          })
+          .filter((html) => html !== "") // Remove empty strings
+          .join("");
+      }
+
+      function handleContextError(error) {
+        console.error("Error fetching context:", error);
+        showModal("Error", "Failed to fetch context", "error");
+      }
+
+      function showModal(title, content, modalType = "info") {
+        const modal = document.getElementById("contextModal");
+        const modalTitle = modal.querySelector(".modal-title");
+        const modalBody = modal.querySelector(".modal-body");
+
+        modalTitle.textContent = title;
+        modalBody.innerHTML = content;
+        modal.className = `modal ${modalType}`;
+        modal.style.display = "block";
+      }
+
+      // Notification system
+      function showNotification(message, type = "success") {
+        // Remove any existing notifications
+        const existing = document.querySelector(".notification");
+        if (existing) existing.remove();
+
+        const notification = document.createElement("div");
+        notification.className = `notification ${type}`;
+        notification.textContent = message;
+        document.body.appendChild(notification);
+
+        // Show notification
+        setTimeout(() => notification.classList.add("show"), 100);
+
+        // Hide notification after 4 seconds
+        setTimeout(() => {
+          notification.classList.remove("show");
+          setTimeout(() => notification.remove(), 300);
+        }, 4000);
+      }
+
+      // Search type information
+      const searchTypeDescriptions = {
+        hybrid:
+          "Combines semantic understanding with keyword matching for best results",
+        semantic:
+          "Uses AI embeddings to understand meaning and context, ideal for conceptual queries",
+        keyword:
+          "Uses TF-IDF scoring to find documents with relevant terms, good for specific terminology",
+      };
+
+      // Update search type info
+      function updateSearchTypeInfo() {
+        const searchType = document.getElementById("search_type").value;
+        const infoDiv = document.getElementById("searchTypeInfo");
+        const embeddingWeightGroup = document
+          .getElementById("embedding_weight")
+          .closest(".form-group");
+
+        infoDiv.textContent = searchTypeDescriptions[searchType];
+
+        // Show/hide embedding weight based on search type
+        if (searchType === "hybrid") {
+          embeddingWeightGroup.style.display = "block";
+          embeddingWeightGroup.style.opacity = "1";
+        } else {
+          embeddingWeightGroup.style.display = "none";
+          embeddingWeightGroup.style.opacity = "0.5";
+        }
+      }
+
+      // Load status on page load
+      window.onload = function () {
+        loadStatus();
+        initGroupingDependency();
+        updateSearchTypeInfo(); // Initialize search type info
+
+        // Add event listener for search type changes
+        document
+          .getElementById("search_type")
+          .addEventListener("change", updateSearchTypeInfo);
+
+        // Modal close functionality
+        const modal = document.getElementById("contextModal");
+        const closeBtn = modal.querySelector(".close");
+
+        closeBtn.onclick = function () {
+          modal.style.display = "none";
+        };
+
+        window.onclick = function (event) {
+          if (event.target === modal) {
+            modal.style.display = "none";
+          }
+        };
+      };
+
+      // Handle group results dependency
+      function initGroupingDependency() {
+        console.log("Initializing grouping dependency...");
+        const groupSelect = document.getElementById("group_results");
+        const sortSelect = document.getElementById("sort_within_group");
+
+        if (!groupSelect || !sortSelect) {
+          console.error("Elements not found:", { groupSelect, sortSelect });
+          return;
+        }
+
+        const sortGroup = sortSelect.closest(".form-group");
+        console.log("Elements found successfully");
+
+        function toggleSortOption() {
+          console.log("Toggle called, group_results value:", groupSelect.value);
+          if (groupSelect.value === "false") {
+            sortSelect.disabled = true;
+            sortGroup.style.opacity = "0.5";
+            sortSelect.value = "score";
+            console.log("Sort disabled");
+          } else {
+            sortSelect.disabled = false;
+            sortGroup.style.opacity = "1";
+            sortSelect.value = "chunk_id"; // Default to document order when enabled
+            console.log("Sort enabled");
+          }
+        }
+
+        // Set initial state
+        toggleSortOption();
+
+        // Add event listener
+        groupSelect.addEventListener("change", toggleSortOption);
+        console.log("Event listener added");
+      }
+
+      async function loadStatus() {
+        try {
+          const response = await fetch(API_PREFIX + "/status");
+          const data = await response.json();
+          const statusDiv = document.getElementById("statusInfo");
+
+          if (data.indexed) {
+            statusDiv.innerHTML = `<strong>Index Status:</strong> ${data.total_chunks} chunks indexed (Backend: ${data.vector_backend})`;
+            statusDiv.className = "status-info success";
+          } else {
+            statusDiv.innerHTML = `<strong>Index Status:</strong> ${data.message}`;
+            statusDiv.className = "status-info warning";
+          }
+        } catch (error) {
+          document.getElementById(
+            "statusInfo"
+          ).innerHTML = `<strong>Status Error:</strong> ${error.message}`;
+          document.getElementById("statusInfo").className = "status-info error";
+        }
+      }
+      // Query form handler - UPDATED WITH GROUPED REFERENCES SUPPORT
+      document
+        .getElementById("queryForm")
+        .addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const formData = new FormData(e.target);
+          const resultDiv = document.getElementById("result");
+          const downloadSection = document.getElementById("downloadSection");
+          const submitBtn = e.target.querySelector('button[type="submit"]');
+
+          // Disable button and show loading
+          const originalText = submitBtn.innerHTML;
+          submitBtn.innerHTML = "Searching...";
+          submitBtn.disabled = true;
+
+          resultDiv.innerHTML =
+            '<div class="result"><div class="loading">Searching through documents...</div></div>';
+          downloadSection.style.display = "none";
+
+          // Prepare request data based on search type
+          const searchType = formData.get("search_type");
+          let requestData = {
+            query: formData.get("query"),
+            top_k: parseInt(formData.get("top_k")),
+            group_results: formData.get("group_results") === "true",
+            sort_within_group: formData.get("sort_within_group"),
+            search_type: searchType,
+          };
+
+          // Only include embedding_weight for hybrid search
+          if (searchType === "hybrid") {
+            requestData.embedding_weight = parseFloat(
+              formData.get("embedding_weight")
+            );
+          } else if (searchType === "semantic") {
+            requestData.embedding_weight = 1.0; // Pure semantic
+          } else if (searchType === "keyword") {
+            requestData.embedding_weight = 0.0; // Pure keyword
+          }
+
+          try {
+            const response = await fetch(API_PREFIX + "/query", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(requestData),
+            });
+
+            const data = await response.json();
+
+            if (response.ok) {
+              // Use the new displayQueryResults function for grouped references
+              displayQueryResults(data);
+
+              // Show download section after successful search
+              downloadSection.style.display = "block";
+              showNotification("Search completed successfully!", "success");
+            } else {
+              resultDiv.innerHTML = `<div class="result error">Error: ${data.error}</div>`;
+              showNotification("Search failed: " + data.error, "error");
+            }
+          } catch (error) {
+            resultDiv.innerHTML = `<div class="result error">Error: ${error.message}</div>`;
+            showNotification("Search error: " + error.message, "error");
+          } finally {
+            submitBtn.innerHTML = originalText;
+            submitBtn.disabled = false;
+          }
+        });
+    </script>
+  </body>
+</html>
